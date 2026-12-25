@@ -1,122 +1,69 @@
-# Clarif
+<p align="center">
+  <img src="public/logo.svg" alt="Logo Clarif" width="120">
+</p>
 
-Web upscale gambar berbasis AI yang terintegrasi dengan Wink AI (Meitu).
+<h1 align="center">Clarif</h1>
 
-## Apa Itu Clarif?
-
-Clarif adalah aplikasi web sederhana untuk **memperbesar dan meningkatkan kualitas gambar** menggunakan layanan AI dari Wink AI. Pengguna cukup upload gambar, pilih mode, dan hasil upscale bisa langsung diunduh.
-
-Dibuat oleh **Hanzz Forum Grupp**.
+<p align="center">Perjelas dan perbesar foto lewat mesin Wink (Meitu), dengan tampilan bergaya iOS.</p>
 
 ## Fitur
 
-- Upload gambar via drag & drop atau klik
-- 3 mode upscale: **HD**, **Ultra**, **UHD AI**
-- Opsi **pertahankan ukuran asli** (resize balik ke dimensi semula)
-- Auto registrasi akun Wink AI (email temporary + captcha OCR)
-- Post-processing otomatis: crop, resize, fix rasio aspek
-- Hasil di-upload ke hoster publik, dapat URL langsung
-- UI dark theme dengan **bento grid design**
-- Responsive untuk mobile
+- 12 mode foto: AI UHD, HD, Super Resolution (1080p, 2K, 4K, 8K), Wajah HD, Potret, Foto lama, Sangat buram, Kurangi noise, Foto malam, Warna, Anime, Teks dan grafik
+- Pembanding sebelum dan sesudah dengan zoom sampai 800%, cubit, ketuk dua kali, geser, dan layar penuh
+- Opsi pakai ukuran asli
+- Halaman Developer dan halaman 404
+- Mode terang dan gelap mengikuti perangkat
+- Tanpa akun, email sementara, atau captcha
 
-## Teknologi
+## Pilih mode
 
-- **Next.js 14** (App Router)
-- **TypeScript**
-- **React 18**
-- **@napi-rs/canvas** (image processing)
-- **axios + form-data** (HTTP client)
-- **ddddocr** (fallback captcha OCR, opsional)
+| Mode | Kapan dipakai |
+|---|---|
+| AI UHD | Foto buram dan kecil yang mau dibuat lebih besar dan jelas, hasilnya sekitar 2x |
+| HD | Hanya memperbaiki kualitas tanpa target ukuran |
+| Super Resolution | Butuh ukuran sisi terpanjang tertentu |
 
-## Struktur Proyek
+## Alur kerja
 
-```
-clarif/
-├── app/
-│   ├── layout.tsx
-│   ├── globals.css
-│   ├── page.tsx
-│   └── api/
-│       └── upscale/
-│           └── route.ts
-├── lib/
-│   └── wink.ts
-├── next.config.js
-├── package.json
-├── tsconfig.json
-├── vercel.json
-├── .vercelignore
-├── .gitignore
-└── README.md
-```
+1. Browser menyiapkan foto menjadi JPEG, maksimal 4 MB dan sisi terpanjang 4096 px.
+2. `POST /api/upscale` mengunggah foto ke penyimpanan Meitu lalu mengirim tugas.
+3. Browser menanyakan `GET /api/status` setiap 4 detik, maksimal 15 menit.
+4. Hasil diambil lewat `GET /api/image`, lalu bisa diunduh.
 
-### Penjelasan Tiap File
+Karena tugas dan pengecekan dipisah, proses lama tidak terbentur batas waktu fungsi Vercel.
 
-| File | Fungsi |
-|------|--------|
-| `app/layout.tsx` | Wrapper HTML, set `<title>` dan metadata |
-| `app/globals.css` | Semua styling: bento grid, kartu, tombol, animasi spinner |
-| `app/page.tsx` | Komponen client: state upload, mode selector, preview, hasil |
-| `app/api/upscale/route.ts` | Handler POST: terima file, panggil `upscale()`, return JSON |
-| `lib/wink.ts` | Logic inti: `createSession()`, `uploadImage()`, `upscale()` |
-| `next.config.js` | Whitelist native module `@napi-rs/canvas` & `form-data` |
-| `tsconfig.json` | Path alias `@/*` → root, strict mode aktif |
-| `vercel.json` | Konfigurasi maxDuration & memory untuk Vercel |
-
-### Alur Data
+## Struktur
 
 ```
-User upload gambar
-      │
-      ▼
-app/page.tsx (FormData)
-      │
-      ▼
-POST /api/upscale (route.ts)
-      │
-      ▼
-lib/wink.ts → upscale()
-      │
-      ├─► createSession()      → daftar akun Wink AI
-      ├─► uploadImage()        → upload ke storage Wink (Qiniu)
-      ├─► delivery.json        → mulai task upscale
-      ├─► query_batch.json     → polling hasil
-      └─► adjustImage() + uploadDirect() → post-process + re-upload
-      │
-      ▼
-JSON { success, data: { url, width, height, ... } }
-      │
-      ▼
-app/page.tsx render hasil + tombol download
+app/            halaman dan API (upscale, status, image)
+components/     navigasi dan pembanding
+lib/wink/       mesin Wink (client, upload, gid, enhance)
+lib/            daftar mode, helper browser, daftar domain hasil
+public/         logo, font, foto developer
 ```
 
-## Menjalankan Lokal
+## Menjalankan
 
 ```bash
 npm install
 npm run dev
 ```
 
-Buka [http://localhost:3000](http://localhost:3000).
+Deploy: push ke GitHub, import di Vercel, lalu deploy. Tidak perlu variabel lingkungan.
 
-## Deploy ke Vercel
+## Catatan
 
-1. Push ke GitHub
-2. Import repo di [vercel.com/new](https://vercel.com/new)
-3. Set **Node.js Version** ke **20.x** di Project Settings
-4. Deploy
+- Mesin ini memakai API tidak resmi dan bisa berhenti bekerja kapan saja.
+- Foto yang diproses tersimpan di penyimpanan Meitu.
+- Proyek ini tidak berafiliasi dengan Meitu atau Wink.
 
-### Batasan Vercel
+## Developer
 
-| Batasan | Dampak |
-|---------|--------|
-| Timeout Hobby 10s | Upscale gagal |
-| Timeout Pro 60s | HD/Ultra bisa jalan, UHD AI sering timeout |
-| Ukuran body 4.5MB | Gambar > 4.5MB ditolak |
-| Python runtime | ddddocr tidak tersedia |
+**Hanz Dev Official**
 
-Untuk produksi stabil, gunakan VPS (Railway, Fly.io, Render, DigitalOcean).
+- Telegram: https://t.me/hanzdevoffc
+- Dukung dengan kopi: https://saweria.co/hanzreally
 
-## Lisensi
+## Kredit
 
-MIT — dibuat oleh **Hanzz Forum Grupp**.
+Mesin di `lib/wink` diambil dari wink-cli dan wink-ai (MIT). Teks lisensinya ada di [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Panduan desain unslop dibuat oleh Damir Sokolovsky (CC BY 4.0).
