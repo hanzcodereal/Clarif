@@ -1,287 +1,270 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import Compare from '@/components/Compare';
+import { loadImage, prepare, toJpeg, viewUrl, waitForResult } from '@/lib/client';
+import { GEARS, MODES } from '@/lib/modes';
 
-type Mode = 'hd' | 'ultra' | 'uhd ai';
+interface Photo {
+  url: string;
+  name: string;
+  width: number;
+  height: number;
+}
 
 interface Result {
   url: string;
   width: number;
   height: number;
-  ratio: string;
-  originalWidth: number;
-  originalHeight: number;
-  size: string;
+  size: number;
   mode: string;
-}
-
-function CompareSlider({
-  before,
-  after,
-  beforeLabel = 'Sebelum',
-  afterLabel = 'Sesudah'
-}: {
-  before: string;
-  after: string;
-  beforeLabel?: string;
-  afterLabel?: string;
-}) {
-  const [pos, setPos] = useState(50);
-  const [dragging, setDragging] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  function updateFromClientX(clientX: number) {
-    const el = wrapRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const raw = ((clientX - rect.left) / rect.width) * 100;
-    setPos(Math.max(0, Math.min(100, raw)));
-  }
-
-  function onMouseDown(e: React.MouseEvent) {
-    setDragging(true);
-    updateFromClientX(e.clientX);
-  }
-
-  function onMouseMove(e: React.MouseEvent) {
-    if (!dragging) return;
-    updateFromClientX(e.clientX);
-  }
-
-  function onMouseUp() {
-    setDragging(false);
-  }
-
-  function onTouchStart(e: React.TouchEvent) {
-    setDragging(true);
-    updateFromClientX(e.touches[0].clientX);
-  }
-
-  function onTouchMove(e: React.TouchEvent) {
-    if (!dragging) return;
-    updateFromClientX(e.touches[0].clientX);
-  }
-
-  function onTouchEnd() {
-    setDragging(false);
-  }
-
-  return (
-    <div
-      ref={wrapRef}
-      className="compare-wrap"
-      onMouseDown={onMouseDown}
-      onMouseMove={onMouseMove}
-      onMouseUp={onMouseUp}
-      onMouseLeave={onMouseUp}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
-    >
-      <img src={after} alt="after" className="compare-img" draggable={false} />
-      <img
-        src={before}
-        alt="before"
-        className="compare-img compare-before"
-        draggable={false}
-        style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}
-      />
-
-      <div className="compare-label compare-label-left">{beforeLabel}</div>
-      <div className="compare-label compare-label-right">{afterLabel}</div>
-
-      <div className="compare-line" style={{ left: `${pos}%` }} />
-      <div className="compare-knob" style={{ left: `${pos}%` }}>
-        <span>‹</span>
-        <span>›</span>
-      </div>
-    </div>
-  );
+  direct: boolean;
 }
 
 export default function Page() {
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>('uhd ai');
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [mode, setMode] = useState('ai-uhd');
+  const [gear, setGear] = useState('4k');
   const [keepSize, setKeepSize] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [seconds, setSeconds] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const abort = useRef<AbortController | null>(null);
+  const busy = status !== null;
 
-  function handleFile(f: File) {
-    if (!f.type.startsWith('image/')) {
-      setError('File harus berupa gambar');
+  useEffect(() => {
+    if (!busy) return;
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => () => abort.current?.abort(), []);
+
+  async function pick(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('File harus berupa foto');
       return;
     }
-    setFile(f);
-    setPreview(URL.createObjectURL(f));
-    setResult(null);
-    setError(null);
-  }
-
-  function onDrop(e: React.DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    const f = e.dataTransfer.files[0];
-    if (f) handleFile(f);
-  }
-
-  async function handleSubmit() {
-    if (!file) return;
-    setLoading(true);
-    setError(null);
-    setResult(null);
-
+    const url = URL.createObjectURL(file);
     try {
-      const form = new FormData();
-      form.append('image', file);
-      form.append('mode', mode);
-      form.append('keepSize', String(keepSize));
-
-      const res = await fetch('/api/upscale', { method: 'POST', body: form });
-      const data = await res.json();
-
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Gagal memproses');
-      }
-      setResult(data.data);
+      const img = await loadImage(url);
+      setPhoto({ url, name: file.name, width: img.naturalWidth, height: img.naturalHeight });
+      setResult(null);
+      setError(null);
     } catch (err: any) {
-      setError(err.message || 'Terjadi kesalahan');
-    } finally {
-      setLoading(false);
+      URL.revokeObjectURL(url);
+      setError(err.message);
     }
+  }
+
+  async function start() {
+    if (!photo) return;
+    const controller = new AbortController();
+    abort.current = controller;
+    setError(null);
+    setStatus('Mengunggah foto');
+    try {
+      const ready = await prepare(photo.url);
+      const form = new FormData();
+      form.append('image', ready.blob, 'photo.jpg');
+      form.append('mode', mode);
+      form.append('gear', gear);
+      const res = await fetch('/api/upscale', { method: 'POST', body: form, signal: controller.signal });
+      const body = await res.json().catch(() => ({ success: false, error: `Server menjawab ${res.status}` }));
+      if (!body.success) throw new Error(body.error || 'Gagal memproses');
+
+      setStatus('Wink sedang memproses');
+      const raw = await waitForResult(body.data.taskId, body.data.gid, controller.signal);
+
+      setStatus('Mengambil hasil');
+      const source = viewUrl(raw);
+      const download = await fetch(source, { signal: controller.signal }).catch(() => null);
+      let url = source;
+      let size = 0;
+      let direct = true;
+      let blob = download && download.ok ? await download.blob() : null;
+      if (blob) {
+        url = URL.createObjectURL(blob);
+        direct = false;
+      }
+      let img = await loadImage(url);
+      if (keepSize && blob) {
+        blob = await toJpeg(img, photo.width, photo.height, 0.95);
+        URL.revokeObjectURL(url);
+        url = URL.createObjectURL(blob);
+        img = await loadImage(url);
+      }
+      size = blob?.size || 0;
+      setResult({
+        url,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        size,
+        mode: MODES.find((m) => m.id === mode)!.name,
+        direct
+      });
+    } catch (err: any) {
+      if (!controller.signal.aborted) setError(err.message || 'Terjadi kesalahan');
+    } finally {
+      if (abort.current === controller) setStatus(null);
+    }
+  }
+
+  function cancel() {
+    abort.current?.abort();
+    setStatus(null);
   }
 
   function reset() {
-    setFile(null);
-    setPreview(null);
+    setPhoto(null);
     setResult(null);
     setError(null);
   }
 
   return (
-    <div className="container">
-      <header className="header">
-        <div className="logo">Clarif<span>.</span></div>
-        <div className="header-right">
-          <div className="badge forum">Hanzz Forum Grupp</div>
-          <div className="badge">AI Upscale</div>
-        </div>
-      </header>
+    <>
+      <h1>{result ? 'Hasil' : 'Perjelas foto'}</h1>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          pick(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
 
-      <main className="bento">
-        {!file && !result && (
-          <div
-            className={`card upload-card ${dragging ? 'dragging' : ''}`}
-            onClick={() => inputRef.current?.click()}
-            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-          >
-            <div className="upload-icon">↑</div>
-            <div className="upload-title">Drop gambar di sini</div>
-            <div className="upload-sub">atau klik untuk pilih file</div>
-            <input
-              ref={inputRef}
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
-            />
+      {error && <p className="error" role="alert">{error}</p>}
+
+      {!photo && (
+        <button
+          className={over ? 'drop over' : 'drop'}
+          onClick={() => input.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setOver(false);
+            pick(e.dataTransfer.files[0]);
+          }}
+        >
+          <img src="/logo.svg" alt="" width={72} height={72} />
+          <strong>Pilih foto</strong>
+          <span>JPG, PNG, atau seret ke sini</span>
+        </button>
+      )}
+
+      {photo && !result && (
+        <>
+          <div className="group preview">
+            <img src={photo.url} alt="Foto yang dipilih" />
+            <div className="row">
+              <span className="truncate">{photo.name}</span>
+              <span className="muted">{photo.width} × {photo.height}</span>
+            </div>
           </div>
-        )}
 
-        {file && !result && (
-          <>
-            <div className="card preview-card">
-              {preview && <img src={preview} alt="preview" className="preview-img" />}
-              <div className="preview-name">{file.name}</div>
-            </div>
-
-            <div className="card settings-card">
-              <div>
-                <label className="field-label">Mode</label>
-                <div className="mode-group">
-                  {(['hd', 'ultra', 'uhd ai'] as Mode[]).map((m) => (
-                    <button
-                      key={m}
-                      className={`mode-btn ${mode === m ? 'active' : ''}`}
-                      onClick={() => setMode(m)}
-                    >
-                      {m.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
+          {!busy && (
+            <>
+              <h2>Mode</h2>
+              <div className="group" role="radiogroup">
+                {MODES.map((m) => (
+                  <button key={m.id} role="radio" aria-checked={mode === m.id} className="row option" onClick={() => setMode(m.id)}>
+                    <span>
+                      {m.name}
+                      <small>{m.text}</small>
+                    </span>
+                    <b aria-hidden="true">{mode === m.id ? '✓' : ''}</b>
+                  </button>
+                ))}
               </div>
 
-              <div className="toggle-row">
-                <span>Pertahankan ukuran asli</span>
-                <button
-                  className={`switch ${keepSize ? 'on' : ''}`}
-                  onClick={() => setKeepSize(!keepSize)}
-                />
+              {mode === 'super-res' && (
+                <>
+                  <h2>Ukuran hasil</h2>
+                  <div className="segmented">
+                    {GEARS.map((g) => (
+                      <button key={g} className={gear === g ? 'on' : ''} onClick={() => setGear(g)}>
+                        {g.toUpperCase().replace('P', 'p')}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <div className="group">
+                <label className="row">
+                  <span>
+                    Pakai ukuran asli
+                    <small>Hasil dikecilkan ke {photo.width} × {photo.height}</small>
+                  </span>
+                  <input type="checkbox" className="switch" checked={keepSize} onChange={(e) => setKeepSize(e.target.checked)} />
+                </label>
               </div>
 
-              <button
-                onClick={reset}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--muted)',
-                  fontSize: 13,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  padding: 0
-                }}
-              >
-                ← Ganti gambar
-              </button>
-            </div>
+              <button className="button" onClick={start}>Proses foto</button>
+              <button className="button plain" onClick={() => input.current?.click()}>Ganti foto</button>
+            </>
+          )}
 
-            <button className="btn-primary" onClick={handleSubmit} disabled={loading}>
-              {loading ? <><span className="spinner" />Memproses...</> : 'Upscale'}
-            </button>
-          </>
-        )}
-
-        {error && <div className="error-box">{error}</div>}
-
-        {result && (
-          <div className="card result-card">
-            {preview && <CompareSlider before={preview} after={result.url} />}
-
-            <div className="result-meta">
-              <div className="meta-item">
-                <div className="meta-label">Mode</div>
-                <div className="meta-value">{result.mode.toUpperCase()}</div>
+          {busy && (
+            <>
+              <div className="group progress" role="status">
+                <span className="spinner" />
+                <strong>{status}</strong>
+                <span className="muted">{seconds} detik, biarkan halaman ini terbuka</span>
               </div>
-              <div className="meta-item">
-                <div className="meta-label">Dimensi</div>
-                <div className="meta-value">{result.width} × {result.height}</div>
-              </div>
-              <div className="meta-item">
-                <div className="meta-label">Rasio</div>
-                <div className="meta-value">{result.ratio}</div>
-              </div>
-              <div className="meta-item">
-                <div className="meta-label">Ukuran</div>
-                <div className="meta-value">{result.size || '—'}</div>
-              </div>
-            </div>
+              <button className="button plain" onClick={cancel}>Batalkan</button>
+            </>
+          )}
+        </>
+      )}
 
-            <a href={result.url} download className="btn-download">Download</a>
-            <button className="btn-download" onClick={reset}>Upscale lagi</button>
+      {photo && result && (
+        <>
+          <Compare before={photo.url} after={result.url} ratio={photo.width / photo.height} />
+          <p className="hint">Cubit atau ketuk dua kali untuk zoom, geser garis untuk membandingkan</p>
+          <div className="group">
+            <div className="row"><span>Mode</span><span className="muted">{result.mode}</span></div>
+            <div className="row"><span>Sebelum</span><span className="muted">{photo.width} × {photo.height}</span></div>
+            <div className="row"><span>Sesudah</span><span className="muted">{result.width} × {result.height}</span></div>
+            {result.size > 0 && (
+              <div className="row"><span>Ukuran file</span><span className="muted">{(result.size / 1048576).toFixed(2)} MB</span></div>
+            )}
           </div>
-        )}
+          {result.direct ? (
+            <a className="button" href={result.url} target="_blank" rel="noreferrer">Buka hasil</a>
+          ) : (
+            <a className="button" href={result.url} download={`clarif-${result.width}x${result.height}.jpg`}>Unduh foto</a>
+          )}
+          <button className="button plain" onClick={() => setResult(null)}>Coba mode lain</button>
+          <button className="button plain" onClick={reset}>Pilih foto baru</button>
+        </>
+      )}
 
-        <footer className="footer">
-          <span>Clarif</span>
-          <span>·</span>
-          <span className="footer-brand">Hanzz Forum Grupp</span>
-        </footer>
-      </main>
-    </div>
+      {!photo && (
+        <>
+          <h2>Pilih mode yang mana?</h2>
+          <div className="group">
+            <div className="row"><span>AI UHD<small>Foto buram dan kecil yang mau dibuat lebih besar dan jelas. Hasilnya sekitar 2x</small></span></div>
+            <div className="row"><span>HD<small>Kalau hanya ingin kualitasnya diperbaiki tanpa target ukuran</small></span></div>
+            <div className="row"><span>Super Resolution<small>Kalau butuh ukuran tertentu: sisi terpanjang 1080p, 2K, 4K, atau 8K</small></span></div>
+          </div>
+          <p className="hint">
+            Foto dikirim ke server Wink (Meitu) untuk diproses dan tersimpan di penyimpanan mereka. Pada foto yang sangat
+            kecil, detail tambahan adalah rekaan AI, bukan detail asli.
+          </p>
+        </>
+      )}
+    </>
   );
 }
