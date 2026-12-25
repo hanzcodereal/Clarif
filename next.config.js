@@ -1,7 +1,3 @@
-const nextConfig = {
-  experimental: {
-    serverComponentsExternalPackages: ['@napi-rs/canvas', 'form-data']
-  }
-};
+const nextConfig = {};
 
 module.exports = nextConfig;
