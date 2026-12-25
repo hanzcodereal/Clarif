@@ -6,5 +6,4 @@ build
 *.log
 .env
 .env.local
-.wink_sessions.json
 .vercel
