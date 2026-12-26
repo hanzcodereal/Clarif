@@ -9,7 +9,6 @@ export default function Chrome({ children }: { children: React.ReactNode }) {
     <>
       <header className="navbar">
         <Link href="/" className="brand">
-          <img src="/logo.svg" alt="" width={30} height={30} />
           Clarif
         </Link>
       </header>
